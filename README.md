@@ -1,4 +1,4 @@
-# Sales CRM
+# Sales CRM: Small Business CRM with Email Campaigns
 
 Sales CRM is for small teams that want one workspace for incoming leads, contacts and companies, deal pipelines, tasks and opt-in email. Capture and qualify inquiries, forecast deals, build branching drip campaigns, approve targeted broadcasts, handle replies and track delivery. It can cover the lead-to-deal workflow teams buy Pipedrive for and the opted-in follow-up workflows they might use HubSpot for.
 
@@ -30,3 +30,21 @@ Vercel and Supabase run the hosted CRM. Add Resend for campaign email and replie
 | Vercel | The documented host. Use Pro or Enterprise for the included five-minute cron schedule. An eligible personal, noncommercial evaluation can use Hobby with the [daily schedule](docs/setup.md#daily-scheduling-on-vercel-hobby). Hobby includes 1 million function invocations. [Hobby](https://vercel.com/docs/plans/hobby) · [Cron limits](https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing) |
 | Resend and a domain | Required for live sends and replies. Configure DNS for a sender you control. Free allows 100 emails/day and 3,000/month. Received replies count toward the quota too. [Resend plans](https://resend.com/pricing?product=transactional) |
 | Google OAuth | Optional for Google sign-in. Create an OAuth client in your Google Cloud project. Access follows its consent settings and the app’s user permissions. [Configuration](https://supabase.com/docs/guides/auth/social-login/auth-google) |
+
+## Common questions
+
+### Can I run a CRM with email drip campaigns and a reply inbox?
+
+Yes. Sales CRM supports branching opt-in email journeys, segmented broadcasts, a reply inbox, and delivery reporting. Configure Resend for live sending and replies. [See the workflow and screenshots](docs/features.md#build-and-preview-a-drip-journey).
+
+### Can I try it without cloud accounts?
+
+Yes. Run the seeded demo with Node 24, npm, and Docker. It uses fictional data and simulated integrations. [Local setup](docs/setup.md#run-it-locally)
+
+### What do I need to self-host it?
+
+The hosted setup uses Vercel and Supabase. Resend is needed for live CRM email and replies. The CRM can run with email disabled. You can run the app for your own business with no software license fee under [Elastic License 2.0](LICENSE). Hosting and provider fees may apply. [Cloud setup and account requirements](docs/setup.md#deploy-to-the-cloud)
+
+## Managed software by Cyber Genie
+
+Visit [Cyber Genie](https://getcybergenie.com/) for managed small business software and custom builds.
