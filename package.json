@@ -1,0 +1,57 @@
+{
+  "name": "sales-crm",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint app components lib scripts tests --max-warnings 0",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "node --import tsx --test tests/unit.test.ts",
+    "test:db": "tsx tests/database.test.ts && tsx tests/audit.test.ts",
+    "test:e2e": "playwright test",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build",
+    "demo:setup": "node scripts/local.mjs",
+    "owner:setup": "tsx scripts/setup-owner.ts",
+    "db:start": "supabase start",
+    "db:reset": "supabase db reset"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.2.8",
+    "@fontsource-variable/manrope": "5.2.8",
+    "@js-temporal/polyfill": "0.5.1",
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.119.2",
+    "@tiptap/pm": "3.32.2",
+    "@tiptap/react": "3.32.2",
+    "@tiptap/starter-kit": "3.32.2",
+    "@xyflow/react": "12.12.1",
+    "csv-parse": "7.0.3",
+    "lucide-react": "^0.577.0",
+    "next": "16.4.6",
+    "postgres": "^3.4.9",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "sanitize-html": "^2.17.0",
+    "svix": "^1.90.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/sanitize-html": "^2.16.0",
+    "eslint": "^9.39.0",
+    "eslint-config-next": "16.4.6",
+    "supabase": "3.4.0",
+    "tsx": "^4.21.0",
+    "typescript": "~5.9.3"
+  }
+}

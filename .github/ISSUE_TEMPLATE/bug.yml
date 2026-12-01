@@ -1,0 +1,25 @@
+name: Bug report
+description: Report unexpected behavior in Sales CRM
+title: "[Bug] "
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use synthetic records and describe the route, action, and outcome.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result and actual result
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Build or commit and environment
+      placeholder: Local demo or self-hosted
+  - type: markdown
+    attributes:
+      value: Keep credentials and real contact records out of reports and screenshots.

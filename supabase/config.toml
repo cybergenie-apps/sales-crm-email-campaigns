@@ -1,0 +1,31 @@
+project_id = "sales-crm"
+
+[api]
+enabled = true
+port = 54721
+schemas = ["public", "graphql_public"]
+max_rows = 1000
+
+[db]
+port = 54722
+shadow_port = 54720
+major_version = 17
+
+[studio]
+enabled = true
+port = 54723
+
+[local_smtp]
+enabled = true
+port = 54724
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:4370"
+additional_redirect_urls = ["http://127.0.0.1:4370/auth/callback", "http://localhost:4370/auth/callback"]
+enable_signup = false
+jwt_expiry = 3600
+
+[auth.email]
+enable_signup = true
+enable_confirmations = false
