@@ -1,6 +1,6 @@
 # Contribute to Sales CRM
 
-Bug reports, feature requests, and pull requests are welcome. Search [existing issues](https://github.com/cybergenie-apps/sales-crm-self-hosted/issues) before opening a new one. Use the issue templates to describe how to reproduce the behavior or which workflow you would like supported.
+Bug reports, feature requests, and pull requests are welcome. Search [existing issues](https://github.com/cybergenie-apps/sales-crm-email-campaigns/issues) before opening a new one. Use the issue templates to describe how to reproduce the behavior or which workflow you would like supported.
 
 1. Set up the [local demo](docs/setup.md) and reproduce the idea with synthetic records.
 2. Open an issue for a change that affects the database schema, permissions, or campaign delivery. Explain the scenario and the outcome you need.

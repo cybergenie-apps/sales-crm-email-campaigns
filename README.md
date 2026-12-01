@@ -6,11 +6,11 @@ Sales CRM is for small teams that want one workspace for incoming leads, contact
 
 ## Set up with a coding agent
 
-Point Codex, Claude Cowork, or another coding agent to [this GitHub repository](https://github.com/cybergenie-apps/sales-crm-self-hosted), or paste one of the prompts below. Each prompt includes the repo URL.
+Point Codex, Claude Cowork, or another coding agent to [this GitHub repository](https://github.com/cybergenie-apps/sales-crm-email-campaigns), or paste one of the prompts below. Each prompt includes the repo URL.
 
 ### Run it locally
 
-> Use the GitHub repo at https://github.com/cybergenie-apps/sales-crm-self-hosted. Read `AGENTS.md` and follow **Run it locally** in `docs/setup.md`. Check that Node 24 and Docker are ready, start the seeded local demo, and run the local checks. Use fictional data and simulated integrations. Show me the local URL, how to sign in, and one workflow I can try.
+> Use the GitHub repo at https://github.com/cybergenie-apps/sales-crm-email-campaigns. Read `AGENTS.md` and follow **Run it locally** in `docs/setup.md`. Check that Node 24 and Docker are ready, start the seeded local demo, and run the local checks. Use fictional data and simulated integrations. Show me the local URL, how to sign in, and one workflow I can try.
 
 The [local demo](docs/setup.md#run-it-locally) runs on your computer and needs no cloud accounts.
 
@@ -20,7 +20,7 @@ The [local demo](docs/setup.md#run-it-locally) runs on your computer and needs n
 
 ### Deploy it to the cloud
 
-> Use the GitHub repo at https://github.com/cybergenie-apps/sales-crm-self-hosted. Read `AGENTS.md` and follow **Deploy to the cloud** in `docs/setup.md`. Walk me through setting up Vercel for hosting and Supabase for the database and sign-in. Set up Resend if I want to send campaigns or handle email replies. Add Google sign-in only if I ask for it. Have me enter secrets directly in the provider settings. Verify sign-in and the main workflow with test data. Keep email disabled until I approve a provider test.
+> Use the GitHub repo at https://github.com/cybergenie-apps/sales-crm-email-campaigns. Read `AGENTS.md` and follow **Deploy to the cloud** in `docs/setup.md`. Walk me through setting up Vercel for hosting and Supabase for the database and sign-in. Set up Resend if I want to send campaigns or handle email replies. Add Google sign-in only if I ask for it. Have me enter secrets directly in the provider settings. Verify sign-in and the main workflow with test data. Keep email disabled until I approve a provider test.
 
 Vercel and Supabase run the hosted CRM. Add Resend for campaign email and replies, and Google OAuth if you want Google sign-in. You may need to create cloud accounts and enter credentials yourself. [Cloud setup guide](docs/setup.md#deploy-to-the-cloud)
 
