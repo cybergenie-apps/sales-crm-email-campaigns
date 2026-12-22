@@ -8,6 +8,7 @@ import { crmAction, contactById } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
 import { action, type Action, type Graph } from "../lib/domain";
 import { appOrigin, demoMode } from "../lib/config";
+import { makeToken } from "../lib/content";
 import { updatePreference, submitInquiry } from "../lib/intake";
 import { planWork, runWorker } from "../lib/journey-worker";
 import { deliver } from "../lib/outbox";
@@ -169,6 +170,83 @@ try {
   const [followup]=await sql`select contact_id,original_email from crm.inquiries where submission_id=${request.submissionId}`;
   assert.deepEqual([followup.contact_id,followup.original_email],[primary,aliasEmail]);
   console.log("Verified duplicate-safe lead conversion and merge, historical identity, and consent isolation.");
+
+  {
+    const earlier = new Date(Date.now()-3*86400_000).toISOString().slice(0,10);
+    const yesterday = new Date(Date.now()-86400_000).toISOString().slice(0,10);
+    const address = emailFor("permission-history");
+    const tag = "permission-"+suffix;
+    const contact = { name:"Permission fixture", email:address, phone:"", companyId:null, status:"lead" as const, tags:[tag] };
+    const id = await record({action:"contact.save",contact});
+    const permission = (id:string, optedIn:boolean, effectiveOn:string) =>
+      ({action:"contact.consent" as const,id,optedIn,source:"Synthetic permission evidence",effectiveOn});
+    await assert.rejects(payload(permission(id,true,earlier),staff),/manager/);
+    const manager: Member = {...staff,role:"manager"};
+    await payload({action:"member.save",id:staff.id,name:staff.name,role:"manager",active:true});
+    try {
+      await payload(permission(id,true,earlier),manager);
+      const templateId = await record({action:"template.save",name:"Permission fixture "+suffix,subject:"Project updates",html:"<p>Updates</p>"});
+      const segmentId = await record({action:"segment.save",name:"Permission fixture "+suffix,filter:{tags:[tag],status:null}});
+      const draft = () => record({action:"broadcast.save",name:"Permission fixture "+randomUUID().slice(0,8),templateId,segmentId});
+      const approved = await draft();
+      const preview = (id:string) => payload({action:"broadcast.preview",id,scheduledAt:null}) as Promise<{
+        total:number;previewToken:string;entries:{id:string;reason:string}[]}>;
+      const before = await preview(approved);
+      assert.equal(before.total,1);
+      await payload({action:"broadcast.approve",id:approved,scheduledAt:null,previewToken:before.previewToken},manager);
+      const oldToken = makeToken({purpose:"confirm",contactId:id,email:address,issuedAt:Date.now()-1000,expiresAt:Date.now()+60_000});
+      await payload(permission(id,false,yesterday),manager);
+      const pending = await draft();
+      const state = async () => ({
+        flag:(await sql`select opted_in from crm.contacts where id=${id}`)[0].opted_in,
+        evidence:await sql`select id,email,opted_in,effective_at from crm.consent_history where contact_id=${id} order by id`,
+        events:await sql`select id,kind from crm.events where contact_id=${id} order by id`,
+        outbox:await sql`select id,state,recipient from crm.outbox where broadcast_id=${approved} order by id`,
+      });
+      const withdrawn = await state();
+      assert.equal(withdrawn.flag,false);
+      assert.deepEqual(withdrawn.outbox.map((item)=>item.state),["cancelled"]);
+      assert.equal((await preview(pending)).total,0);
+      for (const date of [earlier,yesterday]) await assert.rejects(payload(permission(id,true,date),manager),/after the latest withdrawal/);
+      await assert.rejects(updatePreference(oldToken,"confirm"),/expired/);
+      assert.deepEqual(await state(),withdrawn);
+      assert.equal((await preview(pending)).entries[0].reason,"No marketing permission");
+      await payload(permission(id,true,dateToday),manager);
+      assert.equal((await state()).flag,true);
+      assert.equal((await preview(pending)).total,1);
+      assert.deepEqual((await state()).outbox,withdrawn.outbox);
+
+      await payload(permission(id,false,dateToday),manager);
+      const replacement = emailFor("replacement-permission");
+      await payload({action:"contact.save",contact:{...contact,id,email:replacement}});
+      await payload(permission(id,true,dateToday),manager);
+      assert.equal((await state()).flag,true);
+      await assert.rejects(updatePreference(oldToken,"confirm"),/older email/);
+      const historical = await sql`select contact_id,email,opted_in from crm.consent_history where email=${address} order by id`;
+      assert.deepEqual(historical.map((row)=>[row.contact_id,row.email,row.opted_in]),
+        [true,false,true,false].map((optedIn)=>[id,address,optedIn]));
+
+      const reused = await record({action:"contact.save",contact:{...contact,tags:[],name:"Reused address"}});
+      await assert.rejects(payload(permission(reused,true,dateToday),manager),/after the latest withdrawal/);
+      const stale = makeToken({purpose:"confirm",contactId:reused,email:address,issuedAt:Date.now()-60_000,expiresAt:Date.now()+60_000});
+      await assert.rejects(updatePreference(stale,"confirm"),/expired/);
+      const request = {submissionId:randomUUID(),name:"Reused address",email:address,phone:"",message:"Please send updates.",optIn:true};
+      assert.equal((await submitInquiry(request,null,new Date(Date.now()+1000))).confirmationQueued,true);
+      const [queued] = await sql`select payload from crm.outbox where contact_id=${reused} and kind='confirmation'`;
+      const fresh = String(queued.payload.text).match(/\/confirm\/(\S+)/)?.[1];
+      assert.ok(fresh);
+      await updatePreference(fresh,"confirm");
+      await updatePreference(fresh,"confirm");
+      assert.equal((await sql`select opted_in from crm.contacts where id=${reused}`)[0].opted_in,true);
+      assert.equal((await sql`select count(*)::int as total from crm.events where contact_id=${reused} and kind='consent.confirmed'`)[0].total,1);
+      assert.deepEqual(await sql`select contact_id,email,opted_in from crm.consent_history where email=${address} and contact_id=${id} order by id`,historical);
+      await sql`insert into crm.suppression (email,reason) values (${replacement},'Synthetic suppression')`;
+      assert.equal((await preview(pending)).entries[0].reason,"Suppressed");
+    } finally {
+      await payload({action:"member.save",id:staff.id,name:staff.name,role:"staff",active:true});
+    }
+    console.log("Verified dated permission precedence, address history, audience eligibility, queue cancellation and fresh confirmation.");
+  }
 
   const sender=await person("journeya",{opted:true});
   const goal=await person("journeyb",{opted:true});

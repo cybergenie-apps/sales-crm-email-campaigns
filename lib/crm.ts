@@ -55,6 +55,10 @@ export async function stopEnrollments(sql: Tx, where: { contactId?: string; enro
 export async function saveConsent(sql: Tx, contact: Contact, optedIn: boolean, source: string, effectiveAt: Date, actorId: string | null, confirmed = false, messageId: string | null = null) {
   if (!contact.email) throw new UserError("Add an email address before recording marketing permission.");
   if (optedIn && contact.status === "archived") throw new UserError("Restore the contact before recording permission.");
+  if (optedIn && !confirmed && (await sql`select 1 from crm.consent_history
+      where email = ${contact.email} and not opted_in and effective_at >= ${effectiveAt} limit 1`).length) {
+    throw new UserError("Use permission dated after the latest withdrawal, or ask the contact to confirm again.");
+  }
   await sql`insert into crm.consent_history (contact_id, email, opted_in, source, effective_at, actor_id, message_id)
     values (${contact.id}, ${contact.email}, ${optedIn}, ${source}, ${effectiveAt}, ${actorId}, ${messageId})`;
   const [saved] = await sql<Contact[]>`update crm.contacts set opted_in = ${optedIn} where id = ${contact.id} returning *`;

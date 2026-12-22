@@ -96,14 +96,16 @@ export async function updatePreference(value: string, mode: "confirm" | "unsubsc
       }
     }
     if (mode === "confirm") {
-      const [newer] = await sql`select 1 from crm.consent_history where contact_id = ${contact.id} and recorded_at > ${new Date(token.issuedAt)} limit 1`;
+      const [newer] = await sql`select 1 from crm.consent_history where email = ${contact.email}
+        and recorded_at > ${new Date(token.issuedAt)} and (contact_id = ${contact.id} or not opted_in) limit 1`;
       if (newer && !contact.opted_in) throw new UserError("This confirmation link has expired.");
     }
     if (mode === "unsubscribe" && !contact.opted_in) {
       await sql`update crm.outbox set state = 'cancelled' where contact_id = ${contact.id} and kind = 'confirmation' and state = 'queued'`;
-      const [last] = await sql`select opted_in from crm.consent_history where contact_id = ${contact.id} order by id desc limit 1`;
+      const [last] = await sql`select opted_in from crm.consent_history where contact_id = ${contact.id} and email = ${contact.email} order by id desc limit 1`;
       if (last && !last.opted_in && !(await sql`select 1 from crm.outbox where contact_id = ${contact.id}
-          and kind = 'confirmation' and created_at > (select max(recorded_at) from crm.consent_history where contact_id = ${contact.id}) limit 1`).length) return;
+          and recipient = ${contact.email} and kind = 'confirmation' and created_at > (select max(recorded_at)
+            from crm.consent_history where contact_id = ${contact.id} and email = ${contact.email}) limit 1`).length) return;
     }
     if (mode === "confirm" && contact.opted_in) return;
     await saveConsent(sql, contact, mode === "confirm", mode === "confirm" ? "Website confirmation" : "Unsubscribe link", new Date(), null, mode === "confirm", messageId);
