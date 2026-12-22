@@ -322,12 +322,12 @@ test("consent date validation keeps the mobile permission form open", async ({ p
   const dialog = page.getByRole("dialog", { name: "Record email permission" });
   await openPermission();
   const date = await dialog.getByLabel("Date provided").inputValue();
-  await dialog.getByLabel("Permission", { exact: true }).selectOption("no");
+  await dialog.getByRole("combobox", { name: "Permission", exact: true }).selectOption("no");
   await dialog.getByLabel("Source or evidence").fill("Synthetic withdrawal");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).not.toBeVisible();
   await openPermission();
-  await dialog.getByLabel("Permission", { exact: true }).selectOption("yes");
+  await dialog.getByRole("combobox", { name: "Permission", exact: true }).selectOption("yes");
   await dialog.getByLabel("Source or evidence").fill("Synthetic date-only evidence");
   await dialog.getByLabel("Date provided").fill(date);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();

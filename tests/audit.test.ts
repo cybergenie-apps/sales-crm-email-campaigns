@@ -295,6 +295,16 @@ try {
       assert.equal((await sql`select opted_in from crm.contacts where id=${legacy}`)[0].opted_in,true);
       const reassigned = await person("Reassigned address",{email:legacyEmail});
       await assert.rejects(payload(permission(reassigned,true,dateToday),manager),/after the latest withdrawal/);
+
+      const firstEmail = emailFor("legacy-current-first");
+      const current = await person("Legacy current first",{email:firstEmail,opted:true});
+      const currentLink = makeToken({purpose:"unsubscribe",contactId:current,email:firstEmail,issuedAt:Date.now()});
+      await updatePreference(currentLink,"unsubscribe");
+      const beforeMove = await sql`select id,opted_in,source,effective_at from crm.consent_history where email=${firstEmail} order by id`;
+      await payload({action:"contact.save",contact:{...contact,id:current,email:emailFor("legacy-current-moved"),tags:[]}});
+      await updatePreference(currentLink,"unsubscribe");
+      await updatePreference(currentLink,"unsubscribe");
+      assert.deepEqual(await sql`select id,opted_in,source,effective_at from crm.consent_history where email=${firstEmail} order by id`,beforeMove);
     } finally {
       await payload({action:"member.save",id:staff.id,name:staff.name,role:"staff",active:true});
     }

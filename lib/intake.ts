@@ -80,7 +80,7 @@ type WithdrawalEvidence = { contactId: string } | { messageId: string | null };
 async function alreadyRecordedWithdrawal(sql: Tx, address: string, evidence: WithdrawalEvidence) {
   const match = "contactId" in evidence ? sql`h.contact_id = ${evidence.contactId}`
     : evidence.messageId ? sql`h.message_id = ${evidence.messageId}`
-    : sql`h.message_id is null and h.source = 'Unsubscribe from prior address'`;
+    : sql`h.message_id is null and h.actor_id is null and h.source in ('Unsubscribe link','Unsubscribe from prior address')`;
   const [existing] = await sql`select 1 from crm.consent_history h where h.email = ${address} and not h.opted_in and ${match}
     and not exists (select 1 from crm.consent_history later where later.email = h.email and later.opted_in and later.id > h.id)
     and not exists (select 1 from crm.outbox where recipient = h.email and kind = 'confirmation' and created_at > h.recorded_at)
