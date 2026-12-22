@@ -48,7 +48,7 @@ export async function stopEnrollments(sql: Tx, where: { contactId?: string; enro
       enrollment_id: row.id, node_id: row.node_id, event: "stopped", detail: reason, actor_id: actorId,
     })))}`;
     await sql`update crm.outbox set state = case when first_attempt_at is null then 'cancelled' else 'review' end, note = ${reason}
-      where enrollment_id in ${sql(stopped.map((item) => item.id))} and state = 'queued'`;
+      where enrollment_id in ${sql(stopped.map((item) => item.id))} and kind = 'journey' and state = 'queued'`;
   }
 }
 

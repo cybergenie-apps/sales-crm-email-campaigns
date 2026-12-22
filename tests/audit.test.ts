@@ -8,10 +8,10 @@ import { crmAction, contactById } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
 import { action, type Action, type Graph } from "../lib/domain";
 import { appOrigin, demoMode } from "../lib/config";
-import { makeToken } from "../lib/content";
+import { makeToken, plainMail } from "../lib/content";
 import { updatePreference, submitInquiry } from "../lib/intake";
 import { planWork, runWorker } from "../lib/journey-worker";
-import { deliver } from "../lib/outbox";
+import { deliver, enqueue } from "../lib/outbox";
 import { handleResendEvent } from "../lib/resend-events";
 
 loadEnvFile(".env.local");
@@ -325,6 +325,85 @@ try {
     payload({action:"inbound.reply",id:inbound.id,body:"Synthetic reply.",intentId},staff)]);
   assert.equal((await sql`select id from crm.outbox where intent_key=${intentId}`).length,1);
   console.log("Verified retry-safe staff replies.");
+
+  {
+    const threadEmail = emailFor("thread-goal");
+    const thread = await person("Thread goal",{email:threadEmail,opted:true});
+    const retry = await person("Retry goal",{email:emailFor("retry-goal"),opted:true});
+    const tag = "reply-goal-"+suffix;
+    const followup: Graph = {trigger:{kind:"manual"},exit:{kind:"tag",value:tag},nodes:[
+      {id:"start",kind:"start",next:"first"}, {id:"first",kind:"email",templateId:template,next:"delay"},
+      {id:"delay",kind:"delay",days:1,next:"second"}, {id:"second",kind:"email",templateId:template,next:"end"},
+      {id:"end",kind:"end"},
+    ]};
+    const flow = await record({action:"journey.save",name:"Reply continuity "+suffix,graph:followup});
+    const first = new Date(Date.now()+2000);
+    await payload({action:"journey.publish",id:flow},owner,first);
+    await payload({action:"journey.enroll",id:flow,contactIds:[thread,retry]},owner,first);
+    const reachGoal = async (id:string) => {
+      const [contact] = await sql`select name,email from crm.contacts where id=${id}`;
+      await payload({action:"contact.save",contact:{id,name:contact.name,email:contact.email,phone:"",companyId:null,status:"lead",tags:[tag]}});
+    };
+    let retryId = "";
+    await runWorker({now:first,send:async (message) => {
+      if (message.kind !== "journey" || message.contact_id !== retry) return deliver(message);
+      retryId = message.id;
+      await reachGoal(retry);
+      await planWork(first);
+      return {state:"retry",note:"Synthetic uncertain response"};
+    }});
+    assert.ok(retryId);
+    const [original] = await sql`select id,enrollment_id,state from crm.outbox where contact_id=${thread} and kind='journey'`;
+    assert.equal(original.state,"simulated");
+    await reachGoal(thread);
+    await planWork(first);
+    const stoppedRuns = await sql`select status,reason from crm.enrollments where journey_id=${flow} order by id`;
+    assert.deepEqual(stoppedRuns.map((row)=>[row.status,row.reason]),Array(2).fill(["stopped","Exit goal matched."]));
+    const [beforeRetry] = await sql`select state,first_attempt_at,attempts from crm.outbox where id=${retryId}`;
+    assert.deepEqual([beforeRetry.state,beforeRetry.attempts],["queued",1]);
+
+    const later = new Date(first.getTime()+6*60_000);
+    await payload({action:"demo.reply",id:original.id},owner,later);
+    const [matched] = await sql`select id from crm.inbound where outbound_id=${original.id} and state='matched'`;
+    assert.ok(matched);
+    const intent = randomUUID();
+    const reply = {action:"inbound.reply" as const,id:matched.id,body:"Thanks, let's discuss your project.",intentId:intent};
+    await Promise.all([payload(reply,staff,later),payload(reply,staff,later)]);
+    const [queuedReply] = await sql`select id,state,enrollment_id from crm.outbox where intent_key=${intent}`;
+    assert.deepEqual([queuedReply.state,queuedReply.enrollment_id],["queued",original.enrollment_id]);
+    const [obsolete,unrelated] = await transaction(async (db) => {
+      await lockWorkspace(db);
+      // An existing stopped enrollment may still have work awaiting settlement.
+      const obsolete = await enqueue(db,{kind:"journey",contactId:thread,enrollmentId:original.enrollment_id,nodeId:"second",
+        mail:plainMail(threadEmail,"Later sequence step","Synthetic content"),now:later});
+      const unrelated = await enqueue(db,{kind:"test",mail:plainMail(emailFor("unrelated"),"Unrelated test","Synthetic content"),now:later});
+      return [obsolete,unrelated];
+    });
+    assert.ok(obsolete && unrelated);
+    const delivered: string[] = [];
+    await runWorker({now:later,send:async (message) => { delivered.push(message.id);return deliver(message); }});
+    await runWorker({now:later,send:async (message) => { delivered.push(message.id);return deliver(message); }});
+    const rows = await sql`select id,state,attempts,first_attempt_at,claim_id,accepted_at from crm.outbox
+      where id in (${queuedReply.id},${retryId},${obsolete},${unrelated})`;
+    assert.equal(rows.length,4);
+    const row = (id:string) => rows.find((item)=>item.id===id)!;
+    assert.deepEqual([row(queuedReply.id).state,row(queuedReply.id).attempts],["simulated",1]);
+    assert.ok(row(queuedReply.id).accepted_at);
+    assert.equal(delivered.filter((id)=>id===queuedReply.id).length,1);
+    assert.deepEqual([row(unrelated).state,row(unrelated).attempts],["simulated",1]);
+    assert.deepEqual([row(retryId).state,row(retryId).first_attempt_at,row(retryId).attempts,row(retryId).claim_id,row(retryId).accepted_at],
+      ["review",beforeRetry.first_attempt_at,1,null,null]);
+    assert.deepEqual([row(obsolete).state,row(obsolete).attempts],["cancelled",0]);
+    assert.ok(!delivered.includes(retryId) && !delivered.includes(obsolete));
+
+    await sql`insert into crm.suppression (email,reason) values (${threadEmail},'Synthetic suppression')`;
+    const blockedIntent = randomUUID();
+    await payload({...reply,intentId:blockedIntent},staff,later);
+    await runWorker({now:later});
+    const [blocked] = await sql`select state,attempts from crm.outbox where intent_key=${blockedIntent}`;
+    assert.deepEqual([blocked.state,blocked.attempts],["suppressed",0]);
+    console.log("Verified threaded reply continuity, stopped sequence settlement, preserved attempts and reply suppression.");
+  }
 
   {
     const now = new Date();

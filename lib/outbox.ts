@@ -79,7 +79,8 @@ export async function claimMessage(now: Date) {
       const [suppression] = await sql`select reason from crm.suppression where email = ${message.recipient}`;
       const [contact] = message.contact_id ? await sql<Contact[]>`select * from crm.contacts where id = ${message.contact_id}` : [];
       const [enrollment] = message.kind === "journey" ? await sql`select status from crm.enrollments where id = ${message.enrollment_id}` : [];
-      if (message.enrollment_id && contact && message.exit_rule && await conditionMatches(sql,contact,message.exit_rule)) {
+      if (message.kind === "journey" && enrollment?.status === "active" && message.enrollment_id
+        && contact && message.exit_rule && await conditionMatches(sql,contact,message.exit_rule)) {
         await stopEnrollments(sql,{enrollmentId:message.enrollment_id},"Exit goal matched.");
         if (message.state === "sending") {
           await sql`update crm.outbox set state='review',note='Verify the previous attempt after an exit goal.',claim_id=null,claim_expires_at=null where id=${message.id}`;
