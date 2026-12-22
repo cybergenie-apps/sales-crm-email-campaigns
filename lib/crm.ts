@@ -59,8 +59,8 @@ export async function saveConsent(sql: Tx, contact: Contact, optedIn: boolean, s
       where email = ${contact.email} and not opted_in and effective_at >= ${effectiveAt} limit 1`).length) {
     throw new UserError("Use permission dated after the latest withdrawal, or ask the contact to confirm again.");
   }
-  await sql`insert into crm.consent_history (contact_id, email, opted_in, source, effective_at, actor_id, message_id)
-    values (${contact.id}, ${contact.email}, ${optedIn}, ${source}, ${effectiveAt}, ${actorId}, ${messageId})`;
+  await sql`insert into crm.consent_history (contact_id, email, opted_in, source, effective_at, actor_id, message_id, recorded_at)
+    values (${contact.id}, ${contact.email}, ${optedIn}, ${source}, ${effectiveAt}, ${actorId}, ${messageId}, clock_timestamp())`;
   const [saved] = await sql<Contact[]>`update crm.contacts set opted_in = ${optedIn} where id = ${contact.id} returning *`;
   await contactChanged(sql, contact, saved);
   await logActivity(sql, contact.id, actorId, "consent", optedIn ? "Marketing permission recorded" : "Marketing email opted out", source);

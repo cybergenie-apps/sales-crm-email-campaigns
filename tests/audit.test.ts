@@ -242,10 +242,86 @@ try {
       assert.deepEqual(await sql`select contact_id,email,opted_in from crm.consent_history where email=${address} and contact_id=${id} order by id`,historical);
       await sql`insert into crm.suppression (email,reason) values (${replacement},'Synthetic suppression')`;
       assert.equal((await preview(pending)).entries[0].reason,"Suppressed");
+
+      const formerEmail = emailFor("former-address");
+      const alternateEmail = emailFor("alternate-address");
+      const former = await record({action:"contact.save",contact:{...contact,name:"Former address",email:formerEmail}});
+      await payload(permission(former,true,earlier),manager);
+      const sentDraft = await draft();
+      const sendPreview = await preview(sentDraft);
+      assert.equal(sendPreview.total,1);
+      await payload({action:"broadcast.approve",id:sentDraft,scheduledAt:null,previewToken:sendPreview.previewToken},manager);
+      await runWorker({now:new Date(Date.now()+2000)});
+      const [sent] = await sql`select id,payload,state from crm.outbox where broadcast_id=${sentDraft}`;
+      assert.equal(sent.state,"simulated");
+      const link = String(sent.payload.headers["List-Unsubscribe"]).split("/unsubscribe/")[1].slice(0,-1);
+      await updatePreference(link,"unsubscribe");
+      const reconfirm = {submissionId:randomUUID(),name:"Former address",email:formerEmail,phone:"",message:"Please send updates.",optIn:true};
+      assert.equal((await submitInquiry(reconfirm,null)).confirmationQueued,true);
+      const [notice] = await sql`select payload from crm.outbox where contact_id=${former} and kind='confirmation'`;
+      const priorConfirmation = String(notice.payload.text).match(/\/confirm\/(\S+)/)?.[1];
+      assert.ok(priorConfirmation);
+      await runWorker({now:new Date(Date.now()+2000)});
+      await payload({action:"contact.save",contact:{...contact,id:former,name:"Former address",email:alternateEmail}});
+      await payload(permission(former,true,dateToday),manager);
+      await updatePreference(link,"unsubscribe");
+      await updatePreference(link,"unsubscribe");
+      const formerHistory = await sql`select opted_in,message_id from crm.consent_history where email=${formerEmail} order by id`;
+      assert.deepEqual(formerHistory.map((row)=>[row.opted_in,row.message_id]),[[true,null],[false,sent.id],[false,sent.id]]);
+      assert.equal((await sql`select opted_in from crm.contacts where id=${former}`)[0].opted_in,true);
+      await payload({action:"contact.save",contact:{...contact,id:former,name:"Former address",email:formerEmail}});
+      await assert.rejects(updatePreference(priorConfirmation,"confirm"),/expired/);
+      await assert.rejects(payload(permission(former,true,dateToday),manager),/after the latest withdrawal/);
+
+      const legacyEmail = emailFor("legacy-address");
+      const legacy = await person("Legacy address",{email:legacyEmail,opted:true});
+      const legacyLink = makeToken({purpose:"unsubscribe",contactId:legacy,email:legacyEmail,issuedAt:Date.now()-1000});
+      await payload({action:"contact.save",contact:{...contact,id:legacy,email:emailFor("legacy-current"),tags:[]}});
+      await payload(permission(legacy,true,dateToday),manager);
+      await updatePreference(legacyLink,"unsubscribe");
+      await updatePreference(legacyLink,"unsubscribe");
+      const legacyHistory = await sql`select opted_in,message_id from crm.consent_history where email=${legacyEmail} order by id`;
+      assert.deepEqual(legacyHistory.map((row)=>[row.opted_in,row.message_id]),[[true,null],[false,null]]);
+      assert.equal((await sql`select opted_in from crm.contacts where id=${legacy}`)[0].opted_in,true);
+      const reassigned = await person("Reassigned address",{email:legacyEmail});
+      await assert.rejects(payload(permission(reassigned,true,dateToday),manager),/after the latest withdrawal/);
     } finally {
       await payload({action:"member.save",id:staff.id,name:staff.name,role:"staff",active:true});
     }
     console.log("Verified dated permission precedence, address history, audience eligibility, queue cancellation and fresh confirmation.");
+  }
+
+  {
+    const address = emailFor("serialized-permission");
+    const id = await person("Serialized permission",{email:address});
+    const ready = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const withdrawal = transaction(async (db) => {
+      await db`select now()`;
+      ready.resolve();
+      await resume.promise;
+      await lockWorkspace(db);
+      await crmAction(db,owner,{action:"contact.consent",id,optedIn:false,source:"Synthetic withdrawal",effectiveOn:dateToday});
+    });
+    await ready.promise;
+    let confirmation = "";
+    try {
+      // The already-open withdrawal transaction records its decision after this confirmation is issued.
+      await new Promise((resolve)=>setTimeout(resolve,25));
+      const request = {submissionId:randomUUID(),name:"Serialized permission",email:address,phone:"",message:"Please send updates.",optIn:true};
+      assert.equal((await submitInquiry(request,null)).confirmationQueued,true);
+      const [queued] = await sql`select id,payload from crm.outbox where contact_id=${id} and kind='confirmation'`;
+      confirmation = String(queued.payload.text).match(/\/confirm\/(\S+)/)?.[1] ?? "";
+      assert.ok(confirmation);
+      await runWorker({now:new Date(Date.now()+2000)});
+      assert.equal((await sql`select state from crm.outbox where id=${queued.id}`)[0].state,"simulated");
+    } finally {
+      resume.resolve();
+      await withdrawal;
+    }
+    await assert.rejects(updatePreference(confirmation,"confirm"),/expired/);
+    assert.equal((await sql`select opted_in from crm.contacts where id=${id}`)[0].opted_in,false);
+    console.log("Verified confirmation follows serialized withdrawal history across concurrent requests.");
   }
 
   const sender=await person("journeya",{opted:true});
@@ -371,17 +447,20 @@ try {
     await Promise.all([payload(reply,staff,later),payload(reply,staff,later)]);
     const [queuedReply] = await sql`select id,state,enrollment_id from crm.outbox where intent_key=${intent}`;
     assert.deepEqual([queuedReply.state,queuedReply.enrollment_id],["queued",original.enrollment_id]);
-    const [obsolete,unrelated] = await transaction(async (db) => {
+    const obsolete = await transaction(async (db) => {
       await lockWorkspace(db);
       // An existing stopped enrollment may still have work awaiting settlement.
-      const obsolete = await enqueue(db,{kind:"journey",contactId:thread,enrollmentId:original.enrollment_id,nodeId:"second",
-        mail:plainMail(threadEmail,"Later sequence step","Synthetic content"),now:later});
-      const unrelated = await enqueue(db,{kind:"test",mail:plainMail(emailFor("unrelated"),"Unrelated test","Synthetic content"),now:later});
-      return [obsolete,unrelated];
+      return enqueue(db,{kind:"journey",contactId:thread,enrollmentId:original.enrollment_id,nodeId:"second",
+        mail:plainMail(threadEmail,"Later sequence step","Synthetic content"),now:new Date(later.getTime()-60_000)});
     });
+    const unrelatedContact = await person("Unrelated journey",{email:emailFor("unrelated"),opted:true});
+    await payload({action:"journey.enroll",id:flow,contactIds:[unrelatedContact]},owner,later);
+    await planWork(later);
+    const [unrelatedRow] = await sql`select id,state from crm.outbox where contact_id=${unrelatedContact} and kind='journey'`;
+    const unrelated = unrelatedRow.id;
+    assert.equal(unrelatedRow.state,"queued");
     assert.ok(obsolete && unrelated);
     const delivered: string[] = [];
-    await runWorker({now:later,send:async (message) => { delivered.push(message.id);return deliver(message); }});
     await runWorker({now:later,send:async (message) => { delivered.push(message.id);return deliver(message); }});
     const rows = await sql`select id,state,attempts,first_attempt_at,claim_id,accepted_at from crm.outbox
       where id in (${queuedReply.id},${retryId},${obsolete},${unrelated})`;
@@ -395,6 +474,9 @@ try {
       ["review",beforeRetry.first_attempt_at,1,null,null]);
     assert.deepEqual([row(obsolete).state,row(obsolete).attempts],["cancelled",0]);
     assert.ok(!delivered.includes(retryId) && !delivered.includes(obsolete));
+    await runWorker({now:later,send:async (message) => { delivered.push(message.id);return deliver(message); }});
+    assert.equal(delivered.filter((id)=>id===queuedReply.id).length,1);
+    assert.equal(delivered.filter((id)=>id===unrelated).length,1);
 
     await sql`insert into crm.suppression (email,reason) values (${threadEmail},'Synthetic suppression')`;
     const blockedIntent = randomUUID();

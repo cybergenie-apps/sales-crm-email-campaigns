@@ -56,12 +56,16 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
     if (input.optIn && primary.id === contact.id && !contact.opted_in && contact.status !== "archived" && emailMode() !== "disabled"
       && !(await sql`select 1 from crm.suppression where email = ${contact.email}`).length
       && await useRate(sql, [["confirm-email:" + contact.email, 1], ["confirm-workspace", 80]], 86400, now)) {
-      const token = makeToken({ purpose: "confirm", contactId: contact.id, email: contact.email, issuedAt: now.getTime(),
-        expiresAt: now.getTime() + 48 * 3600 * 1000 });
+      // Consent history IDs reflect the order of writes under the workspace lock.
+      const [history] = await sql<{ id:string; issued_at:Date }[]>`select coalesce(max(id),0)::text as id, clock_timestamp() as issued_at
+        from crm.consent_history where email = ${contact.email}`;
+      const issuedAt = history.issued_at.getTime();
+      const token = makeToken({ purpose: "confirm", contactId: contact.id, email: contact.email, issuedAt,
+        consentHistoryId: history.id, expiresAt: issuedAt + 48 * 3600 * 1000 });
       const [business] = await sql`select name from crm.settings`;
       const body = "You asked to receive updates from " + business.name + ". Confirm that request here:\n\n" + appOrigin() + "/confirm/" + token
         + "\n\nIf you did not ask for updates, you can ignore this email.";
-      await enqueue(sql, { kind: "confirmation", contactId: contact.id, mail: plainMail(contact.email, "Confirm your email preferences", body), now });
+      await enqueue(sql, { kind: "confirmation", contactId: contact.id, mail: plainMail(contact.email, "Confirm your email preferences", body), now: history.issued_at });
       await sql`update crm.inquiries set confirmation_queued = true where id = ${inquiry.id}`;
       confirmationQueued = true;
     }
@@ -69,6 +73,16 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
   });
   if (!result) throw new UserError("This form has received multiple requests. Please wait and try again.", 429);
   return result;
+}
+
+async function lastWithdrawalWithoutNewConfirmation(sql: Tx, address: string) {
+  const [last] = await sql<{ contact_id:string; source:string; message_id:string|null; recorded_at:Date }[]>`
+    select contact_id, source, message_id, recorded_at from (
+      select contact_id, source, message_id, recorded_at, opted_in from crm.consent_history
+      where email = ${address} order by id desc limit 1
+    ) last where not opted_in and not exists (select 1 from crm.outbox where recipient = ${address}
+      and kind = 'confirmation' and created_at >= date_trunc('milliseconds', last.recorded_at))`;
+  return last;
 }
 
 export async function updatePreference(value: string, mode: "confirm" | "unsubscribe") {
@@ -88,24 +102,28 @@ export async function updatePreference(value: string, mode: "confirm" | "unsubsc
       const [sameAddress] = await sql<Contact[]>`select * from crm.contacts where email = ${token.email ?? null}`;
       if (sameAddress) contact = sameAddress;
       else {
-        if (messageId && !(await sql`select 1 from crm.consent_history where message_id = ${messageId} limit 1`).length) {
-          await sql`insert into crm.consent_history (contact_id, email, opted_in, source, effective_at, message_id)
-            values (${contact.id}, ${token.email ?? ""}, false, 'Unsubscribe from prior address', now(), ${messageId})`;
+        const last = await lastWithdrawalWithoutNewConfirmation(sql, token.email!);
+        const repeat = last && (messageId ? last.message_id === messageId : last.message_id === null
+          && last.source === "Unsubscribe from prior address" && last.recorded_at.getTime() >= token.issuedAt);
+        if (!repeat) {
+          await sql`insert into crm.consent_history (contact_id, email, opted_in, source, effective_at, message_id, recorded_at)
+            values (${contact.id}, ${token.email ?? ""}, false, 'Unsubscribe from prior address', clock_timestamp(), ${messageId}, clock_timestamp())`;
         }
         return;
       }
     }
     if (mode === "confirm") {
+      const cutoff = token.consentHistoryId === undefined ? sql`recorded_at > ${new Date(token.issuedAt)}`
+        : sql`id > ${token.consentHistoryId}::bigint`;
       const [newer] = await sql`select 1 from crm.consent_history where email = ${contact.email}
-        and recorded_at > ${new Date(token.issuedAt)} and (contact_id = ${contact.id} or not opted_in) limit 1`;
+        and ${cutoff} and (contact_id = ${contact.id} or not opted_in) limit 1`;
       if (newer && !contact.opted_in) throw new UserError("This confirmation link has expired.");
     }
     if (mode === "unsubscribe" && !contact.opted_in) {
-      await sql`update crm.outbox set state = 'cancelled' where contact_id = ${contact.id} and kind = 'confirmation' and state = 'queued'`;
-      const [last] = await sql`select opted_in from crm.consent_history where contact_id = ${contact.id} and email = ${contact.email} order by id desc limit 1`;
-      if (last && !last.opted_in && !(await sql`select 1 from crm.outbox where contact_id = ${contact.id}
-          and recipient = ${contact.email} and kind = 'confirmation' and created_at > (select max(recorded_at)
-            from crm.consent_history where contact_id = ${contact.id} and email = ${contact.email}) limit 1`).length) return;
+      await sql`update crm.outbox set state = case when first_attempt_at is null then 'cancelled' else 'review' end,
+        note = 'Marketing permission was withdrawn.' where contact_id = ${contact.id} and kind = 'confirmation' and state = 'queued'`;
+      const last = await lastWithdrawalWithoutNewConfirmation(sql, contact.email);
+      if (last?.contact_id === contact.id) return;
     }
     if (mode === "confirm" && contact.opted_in) return;
     await saveConsent(sql, contact, mode === "confirm", mode === "confirm" ? "Website confirmation" : "Unsubscribe link", new Date(), null, mode === "confirm", messageId);
