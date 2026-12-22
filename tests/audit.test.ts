@@ -255,6 +255,12 @@ try {
       const [sent] = await sql`select id,payload,state from crm.outbox where broadcast_id=${sentDraft}`;
       assert.equal(sent.state,"simulated");
       const link = String(sent.payload.headers["List-Unsubscribe"]).split("/unsubscribe/")[1].slice(0,-1);
+      const secondDraft = await draft();
+      const secondPreview = await preview(secondDraft);
+      await payload({action:"broadcast.approve",id:secondDraft,scheduledAt:null,previewToken:secondPreview.previewToken},manager);
+      const [second] = await sql`select id,payload from crm.outbox where broadcast_id=${secondDraft}`;
+      const secondLink = String(second.payload.headers["List-Unsubscribe"]).split("/unsubscribe/")[1].slice(0,-1);
+      const legacyFormerLink = makeToken({purpose:"unsubscribe",contactId:former,email:formerEmail,issuedAt:Date.now()});
       await updatePreference(link,"unsubscribe");
       const reconfirm = {submissionId:randomUUID(),name:"Former address",email:formerEmail,phone:"",message:"Please send updates.",optIn:true};
       assert.equal((await submitInquiry(reconfirm,null)).confirmationQueued,true);
@@ -265,9 +271,13 @@ try {
       await payload({action:"contact.save",contact:{...contact,id:former,name:"Former address",email:alternateEmail}});
       await payload(permission(former,true,dateToday),manager);
       await updatePreference(link,"unsubscribe");
+      await updatePreference(secondLink,"unsubscribe");
+      await updatePreference(legacyFormerLink,"unsubscribe");
       await updatePreference(link,"unsubscribe");
+      await updatePreference(secondLink,"unsubscribe");
+      await updatePreference(legacyFormerLink,"unsubscribe");
       const formerHistory = await sql`select opted_in,message_id from crm.consent_history where email=${formerEmail} order by id`;
-      assert.deepEqual(formerHistory.map((row)=>[row.opted_in,row.message_id]),[[true,null],[false,sent.id],[false,sent.id]]);
+      assert.deepEqual(formerHistory.map((row)=>[row.opted_in,row.message_id]),[[true,null],[false,sent.id],[false,sent.id],[false,second.id],[false,null]]);
       assert.equal((await sql`select opted_in from crm.contacts where id=${former}`)[0].opted_in,true);
       await payload({action:"contact.save",contact:{...contact,id:former,name:"Former address",email:formerEmail}});
       await assert.rejects(updatePreference(priorConfirmation,"confirm"),/expired/);
@@ -305,6 +315,7 @@ try {
     });
     await ready.promise;
     let confirmation = "";
+    let legacyConfirmation = "";
     try {
       // The already-open withdrawal transaction records its decision after this confirmation is issued.
       await new Promise((resolve)=>setTimeout(resolve,25));
@@ -313,6 +324,7 @@ try {
       const [queued] = await sql`select id,payload from crm.outbox where contact_id=${id} and kind='confirmation'`;
       confirmation = String(queued.payload.text).match(/\/confirm\/(\S+)/)?.[1] ?? "";
       assert.ok(confirmation);
+      legacyConfirmation = makeToken({purpose:"confirm",contactId:id,email:address,issuedAt:Date.now(),expiresAt:Date.now()+60_000});
       await runWorker({now:new Date(Date.now()+2000)});
       assert.equal((await sql`select state from crm.outbox where id=${queued.id}`)[0].state,"simulated");
     } finally {
@@ -320,6 +332,7 @@ try {
       await withdrawal;
     }
     await assert.rejects(updatePreference(confirmation,"confirm"),/expired/);
+    await assert.rejects(updatePreference(legacyConfirmation,"confirm"),/expired/);
     assert.equal((await sql`select opted_in from crm.contacts where id=${id}`)[0].opted_in,false);
     console.log("Verified confirmation follows serialized withdrawal history across concurrent requests.");
   }

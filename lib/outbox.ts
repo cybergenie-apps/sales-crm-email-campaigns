@@ -26,10 +26,11 @@ export async function enqueue(sql: Tx, input: Queued) {
   if (!domain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new UserError("Configure a valid Resend inbound domain.");
   const alias = "r-" + randomBytes(20).toString("hex") + "@" + domain;
   const payload = { ...input.mail, reply_to: alias };
+  const createdAt = input.kind === "confirmation" ? sql`clock_timestamp()` : sql`${input.now}`;
   const [row] = await sql<{ id: string }[]>`insert into crm.outbox
       (id,kind,contact_id,enrollment_id,node_id,broadcast_id,recipient,payload,alias,next_at,created_at,intent_key)
     values (${input.messageId ?? randomUUID()},${input.kind},${input.contactId ?? null},${input.enrollmentId ?? null},${input.nodeId ?? null},
-      ${input.broadcastId ?? null},${input.mail.to[0]},${sql.json(payload)}::jsonb,${alias},${input.due ?? input.now},${input.now},${input.intentKey ?? null})
+      ${input.broadcastId ?? null},${input.mail.to[0]},${sql.json(payload)}::jsonb,${alias},${input.due ?? input.now},${createdAt},${input.intentKey ?? null})
     on conflict do nothing returning id`;
   return row?.id;
 }
