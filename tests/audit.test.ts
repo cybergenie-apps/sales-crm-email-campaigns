@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { loadEnvFile } from "node:process";
+import { POST as intakePost } from "../app/api/intake/route";
 import type { Member } from "../lib/auth";
 import { campaignAction } from "../lib/campaigns";
 import { crmAction, contactById } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
 import { action, type Action, type Graph } from "../lib/domain";
-import { demoMode } from "../lib/config";
+import { appOrigin, demoMode } from "../lib/config";
 import { updatePreference, submitInquiry } from "../lib/intake";
-import { runWorker } from "../lib/journey-worker";
+import { planWork, runWorker } from "../lib/journey-worker";
 import { deliver } from "../lib/outbox";
 import { handleResendEvent } from "../lib/resend-events";
 
@@ -35,6 +36,82 @@ async function person(name:string,options:{email?:string;phone?:string;opted?:bo
 }
 
 try {
+  {
+    const quotaTime = new Date("2024-01-05T12:05:00Z");
+    const quotaWindow = new Date("2024-01-05T12:00:00Z");
+    const inquiryEmail = emailFor("inquiry-quota");
+    const request = () => ({ submissionId: randomUUID(), name: "Intake fixture", email: inquiryEmail,
+      phone: "", message: "Please contact me.", optIn: false });
+    try {
+      for (let visitor = 1; visitor <= 8; visitor++) {
+        const allowance = visitor === 8 ? 9 : 10;
+        for (let i = 0; i < allowance; i++) await submitInquiry(request(), `192.0.2.${visitor}`, quotaTime);
+      }
+      await assert.rejects(submitInquiry(request(), "192.0.2.1", quotaTime), { status: 429 });
+      const last = request();
+      assert.equal((await submitInquiry(last, "192.0.2.8", quotaTime)).ok, true);
+      await assert.rejects(submitInquiry(request(), "192.0.2.9", quotaTime), { status: 429 });
+      assert.equal((await submitInquiry(last, "192.0.2.8", quotaTime)).ok, true);
+      const [counts] = await sql`select count(*)::int as inquiries, count(i.task_id)::int as tasks
+        from crm.inquiries i where i.original_email = ${inquiryEmail}`;
+      assert.deepEqual([counts.inquiries, counts.tasks], [80, 80]);
+    } finally {
+      await sql`delete from crm.intake_rate where window_start = ${quotaWindow}`;
+    }
+    console.log("Verified independent visitor admission, shared inquiry capacity and retry-safe follow-up.");
+  }
+  {
+    const confirmTime = new Date("2024-01-05T13:05:00Z");
+    const dayWindow = new Date("2024-01-05T00:00:00Z");
+    const inquiryWindow = new Date("2024-01-05T13:00:00Z");
+    const blockedEmail = emailFor("suppressed-inquiry");
+    const permittedEmail = emailFor("confirmation");
+    const request = (email:string) => ({ submissionId: randomUUID(), name: "Confirmation fixture", email,
+      phone: "", message: "Please contact me.", optIn: true });
+    const dailyHits = async () => (await sql`select coalesce(sum(hits),0)::int as hits from crm.intake_rate
+      where window_start = ${dayWindow}`)[0].hits;
+    try {
+      await person("Suppressed inquiry", { email: blockedEmail });
+      await sql`insert into crm.suppression (email,reason) values (${blockedEmail},'Synthetic suppression')`;
+      assert.equal((await submitInquiry(request(blockedEmail), null, confirmTime)).confirmationQueued, false);
+      assert.equal(await dailyHits(), 0);
+      assert.equal((await submitInquiry(request(permittedEmail), null, confirmTime)).confirmationQueued, true);
+      assert.equal((await submitInquiry(request(permittedEmail), null, confirmTime)).confirmationQueued, false);
+      assert.equal(await dailyHits(), 2);
+      const trapped = request(emailFor("honeypot"));
+      assert.equal((await submitInquiry({...trapped, website: "example.test"}, null, confirmTime)).ok, true);
+      assert.equal((await sql`select id from crm.inquiries where submission_id=${trapped.submissionId}`).length,0);
+      assert.equal(await dailyHits(), 2);
+    } finally {
+      await sql`delete from crm.intake_rate where window_start in (${dayWindow},${inquiryWindow})`;
+    }
+    console.log("Verified confirmation quotas preserve capacity for eligible requests and form retries remain safe.");
+  }
+  {
+    const subscribedEmail = emailFor("already-subscribed");
+    const withdrawnEmail = emailFor("withdrawn-inquiry");
+    await person("Already subscribed", { email: subscribedEmail, opted: true });
+    const withdrawn = await person("Withdrawn inquiry", { email: withdrawnEmail, opted: true });
+    await payload({action:"contact.consent", id:withdrawn, optedIn:false, source:"Synthetic withdrawal", effectiveOn:dateToday});
+    const addresses = [emailFor("fresh-inquiry"), subscribedEmail, emailFor("suppressed-inquiry"), withdrawnEmail];
+    const requests = addresses.map((email) => ({ submissionId: randomUUID(), name: "Inquiry fixture", email,
+      phone: "", message: "Please contact me.", optIn: true }));
+    const send = (input: typeof requests[number]) => intakePost(new Request(appOrigin()+"/api/intake", {
+      method: "POST", headers: { Origin: appOrigin(), "Content-Type": "application/json" }, body: JSON.stringify(input),
+    }));
+    for (const input of [...requests, requests[0]]) {
+      const response = await send(input);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true });
+    }
+    const rows = await sql`select submission_id, confirmation_queued from crm.inquiries
+      where submission_id in ${sql(requests.map(({submissionId})=>submissionId))}`;
+    assert.equal(rows.length, requests.length);
+    assert.deepEqual(requests.map(({submissionId})=>rows.find((row)=>row.submission_id===submissionId)?.confirmation_queued),
+      [true,false,false,true]);
+    console.log("Verified uniform inquiry acknowledgement with correct internal confirmation state.");
+  }
+
   const key="interest_" + suffix;
   const field:Action={action:"field.save",entity:"contact",key,label:"Interest "+suffix,kind:"select",choices:["Install","Support"],active:true};
   await assert.rejects(payload(field,staff),/owner/);
@@ -170,6 +247,44 @@ try {
     payload({action:"inbound.reply",id:inbound.id,body:"Synthetic reply.",intentId},staff)]);
   assert.equal((await sql`select id from crm.outbox where intent_key=${intentId}`).length,1);
   console.log("Verified retry-safe staff replies.");
+
+  {
+    const now = new Date();
+    const expired = new Date(now.getTime() - 3 * 86400_000);
+    const bucket = randomUUID();
+    const seedRates = () => sql`insert into crm.intake_rate (bucket,window_start,hits)
+      values (${bucket},${expired},1),(${bucket},${now},1) on conflict do nothing`;
+    const assertPruned = async () => {
+      const rows = await sql`select window_start from crm.intake_rate where bucket = ${bucket}`;
+      assert.deepEqual(rows.map((row)=>row.window_start), [now]);
+    };
+    const previousMode = process.env.EMAIL_MODE;
+    const [config] = await sql`select mailing_address from crm.settings`;
+    try {
+      process.env.EMAIL_MODE = "disabled";
+      await seedRates();
+      const request = { submissionId: randomUUID(), name: "Disabled intake", email: emailFor("disabled-inquiry"),
+        phone: "", message: "Please contact me.", optIn: true };
+      assert.equal((await submitInquiry(request,null,now)).confirmationQueued, false);
+      await assertPruned();
+      await seedRates();
+      const before = await sql`select id,state from crm.outbox order by id`;
+      assert.deepEqual(await runWorker({now}), { processed: 0, mode: "disabled" });
+      await assertPruned();
+      assert.deepEqual(await sql`select id,state from crm.outbox order by id`, before);
+      process.env.EMAIL_MODE = "demo";
+      await seedRates();
+      await sql`update crm.settings set mailing_address=''`;
+      await planWork(now);
+      await assertPruned();
+    } finally {
+      await sql`update crm.settings set mailing_address=${config.mailing_address}`;
+      await sql`delete from crm.intake_rate where bucket=${bucket}`;
+      if (previousMode === undefined) delete process.env.EMAIL_MODE;
+      else process.env.EMAIL_MODE = previousMode;
+    }
+    console.log("Verified intake rate maintenance in active intake, disabled sending and incomplete sender setup.");
+  }
 } finally {
   await sql.end();
 }

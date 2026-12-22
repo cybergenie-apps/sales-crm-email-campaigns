@@ -13,12 +13,22 @@ export const intakeInput = z.object({
   message: z.string().trim().min(1).max(3000), optIn: z.boolean(), website: z.string().max(300).optional(),
 });
 
-async function useRate(sql: Tx, bucket: string, spanSeconds: number, max: number, now: Date) {
+async function useRate(sql: Tx, limits: [bucket: string, max: number][], spanSeconds: number, now: Date) {
   const start = new Date(Math.floor(now.getTime() / (spanSeconds * 1000)) * spanSeconds * 1000);
-  const key = createHash("sha256").update(bucket).digest("hex");
-  const [row] = await sql<{ hits: number }[]>`insert into crm.intake_rate (bucket, window_start, hits) values (${key}, ${start}, 1)
-     on conflict (bucket, window_start) do update set hits = crm.intake_rate.hits + 1 returning hits`;
-  return row.hits <= max;
+  const buckets = limits.map(([bucket, max]) => ({ bucket: createHash("sha256").update(bucket).digest("hex"), max }));
+  const current = await sql<{ bucket: string; hits: number }[]>`select bucket, hits from crm.intake_rate
+    where window_start = ${start} and bucket in ${sql(buckets.map(({ bucket }) => bucket))}`;
+  // The caller holds the workspace lock, so all quotas can admit or reject together.
+  if (buckets.some(({ bucket, max }) => (current.find((row) => row.bucket === bucket)?.hits ?? 0) >= max)) return false;
+  await sql`insert into crm.intake_rate ${sql(buckets.map(({ bucket }) => ({ bucket, window_start: start, hits: 1 })))}
+    on conflict (bucket, window_start) do update set hits = crm.intake_rate.hits + 1`;
+  return true;
+}
+
+export async function pruneIntakeRates(sql: Tx, now: Date) {
+  await sql`delete from crm.intake_rate where (bucket, window_start) in (
+    select bucket, window_start from crm.intake_rate where window_start < ${new Date(now.getTime() - 2 * 86400_000)}
+    order by window_start limit 1000)`;
 }
 
 export async function submitInquiry(input: z.infer<typeof intakeInput>, address: string | null, now = new Date()) {
@@ -27,9 +37,10 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
     await lockWorkspace(sql);
     const [prior] = await sql`select confirmation_queued from crm.inquiries where submission_id = ${input.submissionId}`;
     if (prior) return { ok: true, confirmationQueued: !!prior.confirmation_queued };
-    const allowed = await useRate(sql, "intake-workspace", 600, 80, now);
-    const visitorAllowed = address ? await useRate(sql, "intake-visitor:" + address, 600, 10, now) : true;
-    if (!allowed || !visitorAllowed) return null;
+    const limits: [string, number][] = [["intake-workspace", 80]];
+    if (address) limits.push(["intake-visitor:" + address, 10]);
+    if (!await useRate(sql, limits, 600, now)) return null;
+    await pruneIntakeRates(sql, now);
 
     let [contact] = await sql<Contact[]>`select * from crm.contacts where email = ${input.email}`;
     if (!contact) {
@@ -43,9 +54,8 @@ export async function submitInquiry(input: z.infer<typeof intakeInput>, address:
 
     let confirmationQueued = false;
     if (input.optIn && primary.id === contact.id && !contact.opted_in && contact.status !== "archived" && emailMode() !== "disabled"
-      && await useRate(sql, "confirm-email:" + contact.email, 86400, 1, now)
-      && await useRate(sql, "confirm-workspace", 86400, 80, now)
-      && !(await sql`select 1 from crm.suppression where email = ${contact.email}`).length) {
+      && !(await sql`select 1 from crm.suppression where email = ${contact.email}`).length
+      && await useRate(sql, [["confirm-email:" + contact.email, 1], ["confirm-workspace", 80]], 86400, now)) {
       const token = makeToken({ purpose: "confirm", contactId: contact.id, email: contact.email, issuedAt: now.getTime(),
         expiresAt: now.getTime() + 48 * 3600 * 1000 });
       const [business] = await sql`select name from crm.settings`;
