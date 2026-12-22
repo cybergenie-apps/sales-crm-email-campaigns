@@ -44,6 +44,8 @@ test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and app
   await screenshot(visitor, "inquiry");
   await visitor.getByRole("button", { name: "Send inquiry" }).click();
   await expect(visitor.getByRole("heading", { name: "Thanks for reaching out" })).toBeVisible();
+  await expect(visitor.getByText("If confirmation is needed, look for a separate email in your inbox.")).toBeVisible();
+  await screenshot(visitor, "inquiry-acknowledgement");
   await visitor.close();
 
   await navigate(page, "Contacts");
@@ -283,4 +285,56 @@ test("campaign operators can simulate a draft, pause one contact, and inspect re
   await expect(results.getByText(/Engagement coverage is unavailable/)).toBeVisible();
   await expect(results.getByRole("row").filter({ hasText: "Jordan Lee" }).getByText("Simulated", { exact: true })).toBeVisible();
   await screenshot(page, "campaign-results");
+});
+
+test("public inquiry acknowledgement gives consistent guidance on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const guidance = page.getByText("If confirmation is needed, look for a separate email in your inbox.");
+  for (const email of ["public-"+randomUUID().slice(0,8)+"@cedar.example", "jordan@fieldnote.example"]) {
+    await page.goto("/inquiry");
+    await page.getByLabel("Your name").fill("Inquiry visitor");
+    await page.getByLabel("Email address").fill(email);
+    await page.getByLabel("How can we help?").fill("Please contact me.");
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Send inquiry" }).click();
+    await expect(page.getByRole("heading", { name: "Thanks for reaching out" })).toBeVisible();
+    await expect(guidance).toBeVisible();
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await screenshot(page, "inquiry-acknowledgement-mobile");
+});
+
+test("consent date validation keeps the mobile permission form open", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await expect(page.getByRole("heading", { name: "Today", exact: true })).toBeVisible();
+  await page.goto("/workspace/contacts");
+  await page.getByRole("button", { name: "New contact" }).click();
+  const contact = page.getByRole("dialog", { name: "New contact" });
+  const suffix = randomUUID().slice(0,8);
+  const name = "Permission fixture " + suffix;
+  await contact.getByLabel("Name", { exact: true }).fill(name);
+  await contact.getByLabel("Email", { exact: true }).fill("permission-"+suffix+"@cedar.example");
+  await contact.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(contact).not.toBeVisible();
+  await page.getByRole("button", { name: "Open " + name }).click();
+  const openPermission = () => page.getByRole("button", { name: "Record email permission" }).click();
+  const dialog = page.getByRole("dialog", { name: "Record email permission" });
+  await openPermission();
+  const date = await dialog.getByLabel("Date provided").inputValue();
+  await dialog.getByRole("combobox", { name: "Permission", exact: true }).selectOption("no");
+  await dialog.getByLabel("Source or evidence").fill("Synthetic withdrawal");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  await openPermission();
+  await dialog.getByRole("combobox", { name: "Permission", exact: true }).selectOption("yes");
+  await dialog.getByLabel("Source or evidence").fill("Synthetic date-only evidence");
+  await dialog.getByLabel("Date provided").fill(date);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Use permission dated after the latest withdrawal, or ask the contact to confirm again.");
+  await expect(dialog.getByLabel("Source or evidence")).toHaveValue("Synthetic date-only evidence");
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await screenshot(page, "consent-date-validation-mobile");
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  await expect(page.getByText("Not opted in", { exact: true })).toBeVisible();
 });

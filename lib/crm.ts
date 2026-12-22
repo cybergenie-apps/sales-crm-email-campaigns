@@ -48,15 +48,19 @@ export async function stopEnrollments(sql: Tx, where: { contactId?: string; enro
       enrollment_id: row.id, node_id: row.node_id, event: "stopped", detail: reason, actor_id: actorId,
     })))}`;
     await sql`update crm.outbox set state = case when first_attempt_at is null then 'cancelled' else 'review' end, note = ${reason}
-      where enrollment_id in ${sql(stopped.map((item) => item.id))} and state = 'queued'`;
+      where enrollment_id in ${sql(stopped.map((item) => item.id))} and kind = 'journey' and state = 'queued'`;
   }
 }
 
 export async function saveConsent(sql: Tx, contact: Contact, optedIn: boolean, source: string, effectiveAt: Date, actorId: string | null, confirmed = false, messageId: string | null = null) {
   if (!contact.email) throw new UserError("Add an email address before recording marketing permission.");
   if (optedIn && contact.status === "archived") throw new UserError("Restore the contact before recording permission.");
-  await sql`insert into crm.consent_history (contact_id, email, opted_in, source, effective_at, actor_id, message_id)
-    values (${contact.id}, ${contact.email}, ${optedIn}, ${source}, ${effectiveAt}, ${actorId}, ${messageId})`;
+  if (optedIn && !confirmed && (await sql`select 1 from crm.consent_history
+      where email = ${contact.email} and not opted_in and effective_at >= ${effectiveAt} limit 1`).length) {
+    throw new UserError("Use permission dated after the latest withdrawal, or ask the contact to confirm again.");
+  }
+  await sql`insert into crm.consent_history (contact_id, email, opted_in, source, effective_at, actor_id, message_id, recorded_at)
+    values (${contact.id}, ${contact.email}, ${optedIn}, ${source}, ${effectiveAt}, ${actorId}, ${messageId}, clock_timestamp())`;
   const [saved] = await sql<Contact[]>`update crm.contacts set opted_in = ${optedIn} where id = ${contact.id} returning *`;
   await contactChanged(sql, contact, saved);
   await logActivity(sql, contact.id, actorId, "consent", optedIn ? "Marketing permission recorded" : "Marketing email opted out", source);

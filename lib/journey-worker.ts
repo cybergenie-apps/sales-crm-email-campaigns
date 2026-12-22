@@ -5,6 +5,7 @@ import { journal } from "./journey-runs";
 import { contactById, logActivity, settings, stopEnrollments } from "./crm";
 import { lockWorkspace, transaction, type Tx } from "./db";
 import { matchesSegment, type SegmentContact, type PublishedGraph } from "./domain";
+import { pruneIntakeRates } from "./intake";
 import { claimMessage, deliver, enqueueMarketing, finishMessage, type Delivery, type Message, type MessageState } from "./outbox";
 import { fetchInbound, recoverProviderEvents } from "./resend-events";
 import { calendarDays, localDay, type Settings } from "./schedule";
@@ -130,6 +131,7 @@ async function advance(sql: Tx, row: Enrollment, config: Settings, now: Date) {
 export async function planWork(now: Date) {
   await transaction(async (sql) => {
     await lockWorkspace(sql);
+    await pruneIntakeRates(sql, now);
     await recoverProviderEvents(sql, now);
     await processEntries(sql, now);
     const goals = await sql<{ id:string }[]>`select e.id from crm.enrollments e join crm.journey_versions v on v.id=e.version_id
@@ -151,14 +153,19 @@ export async function planWork(now: Date) {
       and not exists (select 1 from crm.outbox o where o.enrollment_id = e.id and o.node_id = e.node_id and o.state in ('queued','sending','review'))
       order by e.due_at, e.id limit 100`;
     for (const row of entries) await advance(sql, row, config, now);
-    await sql`delete from crm.intake_rate where window_start < ${new Date(now.getTime() - 2 * 86400_000)}`;
   });
 }
 
 export async function runWorker(options: { now?: Date; send?: (message: Message) => Promise<Delivery> } = {}) {
   const mode = emailMode();
-  if (mode === "disabled" && !options.send) return { processed: 0, mode };
   const clock = () => options.now ?? new Date();
+  if (mode === "disabled" && !options.send) {
+    if (process.env.DATABASE_URL) await transaction(async (sql) => {
+      await lockWorkspace(sql);
+      await pruneIntakeRates(sql, clock());
+    });
+    return { processed: 0, mode };
+  }
   const deadline = Date.now() + 43_000;
   await fetchInbound(clock(), deadline - 10_000);
   await planWork(clock());

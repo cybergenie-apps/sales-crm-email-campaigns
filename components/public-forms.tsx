@@ -48,25 +48,26 @@ export function InquiryForm({ business, optInAvailable }: { business: string; op
   const submissionId = useRef("");
   const [status, setStatus] = useState<"ready"|"busy"|"done">("ready");
   const [error, setError] = useState("");
-  const [confirmation, setConfirmation] = useState(false);
+  const [requestedUpdates, setRequestedUpdates] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus("busy");
     setError("");
     const form = new FormData(event.currentTarget);
+    const optIn = form.get("optIn") === "on";
     submissionId.current ||= crypto.randomUUID();
     try {
-      const result = await post<{ confirmationQueued: boolean }>("/api/intake", {
+      await post<{ ok: boolean }>("/api/intake", {
         submissionId: submissionId.current, name: form.get("name"), email: form.get("email"),
-        phone: form.get("phone"), message: form.get("message"), optIn: form.get("optIn") === "on", website: form.get("website"),
+        phone: form.get("phone"), message: form.get("message"), optIn, website: form.get("website"),
       });
-      setConfirmation(result.confirmationQueued);
+      setRequestedUpdates(optIn);
       setStatus("done");
     } catch (failure) { setError((failure as Error).message); setStatus("ready"); }
   }
   return <PublicFrame>
     {status === "done" ? <><span className="public-icon"><Check size={23}/></span><h1>Thanks for reaching out</h1>
-      <p>{business} received your inquiry.</p>{confirmation && <p>Look for a separate email to confirm that you’d like updates.</p>}</>
+      <p>{business} received your inquiry.</p>{requestedUpdates && <p>If confirmation is needed, look for a separate email in your inbox.</p>}</>
       : <><span className="public-icon"><Send size={22}/></span><h1>Contact {business}</h1><p>Tell us what you’d like help with.</p>
         <form className="form-stack" onSubmit={submit}>
           <label>Your name<input name="name" autoComplete="name" maxLength={120} required /></label>

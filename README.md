@@ -2,7 +2,9 @@
 
 Sales CRM is for small teams that want one workspace for incoming leads, contacts and companies, deal pipelines, tasks and opt-in email. Capture and qualify inquiries, forecast deals, build branching drip campaigns, approve targeted broadcasts, handle replies and track delivery. It can cover the lead-to-deal workflow teams buy Pipedrive for and the opted-in follow-up workflows they might use HubSpot for.
 
-[Features and screenshots](docs/features.md) · [Compare alternatives](docs/comparison.md) · [Setup](docs/setup.md) · [Contribute](CONTRIBUTING.md) · [Elastic License 2.0](LICENSE)
+Each installation serves one business and campaign email requires explicit marketing permission. Try the local demo with fictional records and simulated email. The hosted setup uses Vercel and Supabase, with Resend for live email and threaded replies. Sales CRM is source-available under Elastic License 2.0.
+
+[Sales CRM product and managed setup](https://getcybergenie.com/systems/sales-crm/) · [Features and screenshots](docs/features.md) · [Compare alternatives](docs/comparison.md) · [Setup](docs/setup.md) · [Contribute](CONTRIBUTING.md) · [Elastic License 2.0](LICENSE)
 
 ## Set up with a coding agent
 
@@ -43,8 +45,8 @@ Yes. Run the seeded demo with Node 24, npm, and Docker. It uses fictional data a
 
 ### What do I need to self-host it?
 
-The hosted setup uses Vercel and Supabase. Resend is needed for live CRM email and replies. The CRM can run with email disabled. You can run the app for your own business with no software license fee under [Elastic License 2.0](LICENSE). Hosting and provider fees may apply. [Cloud setup and account requirements](docs/setup.md#deploy-to-the-cloud)
+The hosted setup uses Vercel and Supabase. Resend is needed for live CRM email and replies. The CRM can run with email disabled. You can run and modify the app for your own business with no software license fee under [Elastic License 2.0](LICENSE), subject to its restrictions on providing the software to others as a hosted or managed service. Hosting and provider fees may apply. [Cloud setup and account requirements](docs/setup.md#deploy-to-the-cloud)
 
 ## Managed software by Cyber Genie
 
-Visit [Cyber Genie](https://getcybergenie.com/) for managed small business software and custom builds.
+Visit [Sales CRM by Cyber Genie](https://getcybergenie.com/systems/sales-crm/) for product details and managed setup.

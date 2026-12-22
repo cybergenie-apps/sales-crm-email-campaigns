@@ -19,6 +19,7 @@ export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) =>
 type Token = {
   purpose: "confirm" | "unsubscribe" | "broadcast";
   contactId?: string; email?: string; issuedAt: number; expiresAt?: number; messageId?: string; fingerprint?: string; change?: string;
+  consentHistoryId?: string;
 };
 function sign(data: string) {
   const secret = process.env.APP_LINK_SECRET;
