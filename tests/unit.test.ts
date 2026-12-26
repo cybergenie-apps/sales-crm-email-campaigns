@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { parse } from "csv-parse/sync";
 import { calendarDays, localDay, nextWindow, type Settings } from "../lib/schedule";
@@ -73,4 +77,45 @@ test("exports guard spreadsheet cells and preserve numeric data", () => {
   assert.deepEqual(parse(csv), [
     ["Name", "Value"], ["' =SUM(A1)", "-3"], ['Quoted "value"', "true"], ["'+14155550123", "Normal"],
   ]);
+});
+
+test("demo setup reports a redacted CLI failure beside its warnings", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "sales-crm-setup-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const cli = join(directory, "node_modules", ".bin");
+  mkdirSync(cli, { recursive: true });
+  mkdirSync(join(directory, "supabase"));
+  writeFileSync(join(directory, "supabase", "config.toml"), "[api]\nport = 54721\n[db]\nport = 54722\n");
+  const failure = {
+    _tag: "Error", error: { code: "DockerLifecycleInspectError", message: "Could not reach postgresql://127.0.0.1:54722/postgres" },
+  };
+  const fixture = [
+    '#!/usr/bin/env node',
+    'if (process.argv[2] === "start") {',
+    '  const format = process.env.CRM_TEST_CLI_FORMAT;',
+    '  if (format !== "stdout") console.error("WARN: legacy configuration");',
+    '  if (format === "json") console.log(' + JSON.stringify(JSON.stringify(failure)) + ');',
+    '  else console.log("Database unavailable at postgresql://127.0.0.1:54722/postgres");',
+    '}',
+    'process.exitCode = 1;',
+  ].join("\n");
+  if (process.platform === "win32") {
+    writeFileSync(join(cli, "supabase.cjs"), fixture);
+    writeFileSync(join(cli, "supabase.cmd"), '@"' + process.execPath + '" "%~dp0supabase.cjs" %*\r\n');
+  } else {
+    writeFileSync(join(cli, "supabase"), fixture, { mode: 0o700 });
+  }
+
+  for (const format of ["json", "text", "stdout"]) {
+    const setup = spawnSync(process.execPath, [resolve("scripts/local.mjs")], {
+      cwd: directory, encoding: "utf8", timeout: 30_000,
+      env: { ...process.env, SALES_CRM_SUPABASE_WORKDIR: directory, CRM_TEST_CLI_FORMAT: format },
+    });
+    assert.ifError(setup.error);
+    assert.equal(setup.status, 1);
+    assert.doesNotMatch(setup.stderr, /postgresql:\/\//);
+    if (format !== "stdout") assert.match(setup.stderr, /WARN: legacy configuration/);
+    if (format === "json") assert.match(setup.stderr, /DockerLifecycleInspectError: Could not reach \[redacted\]/);
+    else assert.match(setup.stderr, /Database unavailable at \[redacted\]/);
+  }
 });
