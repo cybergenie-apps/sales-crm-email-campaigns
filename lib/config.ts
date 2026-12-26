@@ -12,10 +12,37 @@ export function appOrigin() {
   return url.origin;
 }
 
+function demoDatabaseIsLocal(value: string) {
+  const url = URL.parse(value);
+  if (!url || (url.protocol !== "postgres:" && url.protocol !== "postgresql:") || !Number(url.port)) return false;
+  // postgres.js selects hosts from the original authority. Require the same single address in both forms.
+  const authority = value.split("://", 2)[1]?.split(/[/?]/, 1)[0] ?? "";
+  const host = authority.slice(authority.indexOf("@") + 1);
+  if ((url.hostname !== "localhost" && url.hostname !== "127.0.0.1") || host !== url.host) return false;
+  try {
+    // postgres.js decodes the user information before opening a connection.
+    decodeURIComponent(url.username);
+    decodeURIComponent(url.password);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Identify the first setting that prevents the app from running as a local demo. */
+export function invalidDemoSetting(environment: Readonly<Record<string, string | undefined>>) {
+  if (environment.EMAIL_MODE !== "demo") return "EMAIL_MODE";
+  for (const name of ["APP_URL", "NEXT_PUBLIC_SUPABASE_URL"] as const) {
+    const value = environment[name]?.trim() ?? "";
+    const url = URL.parse(value);
+    if (!/^https?:\/\//i.test(value) || !url || !isLocal(url.hostname)
+      || url.port === "0" || url.username || url.password) return name;
+  }
+  if (!demoDatabaseIsLocal(environment.DATABASE_URL ?? "")) return "DATABASE_URL";
+}
+
 export function demoMode() {
-  if (process.env.EMAIL_MODE !== "demo") return false;
-  return isLocal(new URL(appOrigin()).hostname) && !!process.env.DATABASE_URL
-    && isLocal(new URL(process.env.DATABASE_URL).hostname);
+  return invalidDemoSetting(process.env) === undefined;
 }
 
 export function emailMode(): "disabled" | "demo" | "live" {

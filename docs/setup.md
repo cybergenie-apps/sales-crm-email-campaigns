@@ -15,10 +15,12 @@ The app and database run on your computer with synthetic data. Supabase Docker i
 docker version
 npm ci
 npm run demo:setup
-npm run dev -- --hostname 127.0.0.1 --port 4370
+npm run demo:dev
 ```
 
 Open [http://127.0.0.1:4370](http://127.0.0.1:4370). Select **Sign in as demo owner** to enter the workspace. The staff demo is `staff@cedar.example` with password `Cedar-demo-only-2026`. The local Supabase API is on port 54721 and Postgres is on 54722. Keep the app origin the same when opening it and testing forms. Set `SALES_CRM_PORT` before setup and change the dev port together if 4370 is taken.
+
+`npm run demo:dev` and Playwright use the app port saved in `.env.local`. For a manual launch, run `npm run dev -- --hostname 127.0.0.1 --port 4370` with your saved port. If you keep `SALES_CRM_PORT` set, it must match the saved port.
 
 The setup script creates a restricted Postgres login and a local `.env.local`. Running it again applies pending local migrations and preserves existing demo records. `npm run demo:setup -- --reset` explicitly replaces **this CRM’s local demo data**. Use it when you want a fresh fixture. `npx supabase stop` stops this project’s local stack.
 
@@ -31,7 +33,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`.
+Stop the interactive app with Ctrl+C before running the browser suite and leave Supabase running. Playwright starts its own app server on the demo port. If a shell variable conflicts with the generated demo settings, unset the variable named in the startup error. The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`.
 
 ## Deploy to the cloud
 
