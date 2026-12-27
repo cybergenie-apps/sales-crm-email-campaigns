@@ -18,6 +18,20 @@ async function screenshot(page: Page, name: string) {
   await page.screenshot({ path: "artifacts/" + name + ".png", animations: "disabled", style: ".toast { visibility: hidden !important; }" });
 }
 
+async function submitPublicInquiry(page: Page, optIn: boolean) {
+  const intake = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/intake" && response.request().method() === "POST"
+  );
+  await page.getByRole("button", { name: "Send inquiry" }).press("Enter");
+  const response = await intake;
+  expect(response.ok()).toBeTruthy();
+  expect(await response.json()).toEqual({ ok: true });
+  await expect(page.getByRole("heading", { name: "Thanks for reaching out", level: 1 })).toBeFocused();
+  const guidance = page.getByText("If you receive a confirmation email, follow its link to confirm you’d like updates.", { exact: true });
+  if (optIn) await expect(guidance).toBeVisible();
+  else await expect(guidance).toHaveCount(0);
+}
+
 test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and approval", async ({ page, request, context }) => {
   test.setTimeout(210_000);
   const uncaught: string[] = [];
@@ -42,8 +56,8 @@ test("member scope, inquiry, pipeline, template, opt-in, nurture, reply, and app
   await expect(permission).not.toBeChecked();
   await permission.check();
   await screenshot(visitor, "inquiry");
-  await visitor.getByRole("button", { name: "Send inquiry" }).click();
-  await expect(visitor.getByRole("heading", { name: "Thanks for reaching out" })).toBeVisible();
+  await submitPublicInquiry(visitor, true);
+  await screenshot(visitor, "inquiry-receipt");
   await visitor.close();
 
   await navigate(page, "Contacts");
@@ -283,4 +297,23 @@ test("campaign operators can simulate a draft, pause one contact, and inspect re
   await expect(results.getByText(/Engagement coverage is unavailable/)).toBeVisible();
   await expect(results.getByRole("row").filter({ hasText: "Jordan Lee" }).getByText("Simulated", { exact: true })).toBeVisible();
   await screenshot(page, "campaign-results");
+});
+
+test("the public inquiry receipt follows the visitor’s opt-in choice", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const optIn of [true, false]) {
+    await page.goto("/inquiry");
+    await page.getByLabel("Your name").fill("Jordan Lee");
+    // The demo fixture has already opted this contact in.
+    await page.getByLabel("Email address").fill("jordan@fieldnote.example");
+    await page.getByLabel("How can we help?").fill("I'd like to ask about a studio appointment.");
+    await page.getByRole("checkbox").setChecked(optIn);
+    await submitPublicInquiry(page, optIn);
+    if (optIn) {
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await screenshot(page, "inquiry-receipt-mobile");
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("link", { name: "Powered by Sales CRM" })).toBeFocused();
+    }
+  }
 });

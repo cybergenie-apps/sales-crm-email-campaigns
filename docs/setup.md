@@ -7,15 +7,20 @@
 
 ## Run it locally
 
-You need Node 24, npm, and a running Docker daemon. The app and database run on your computer with synthetic data. Supabase Docker images and npm dependencies download during setup.
+You need Node 24, npm, and a Docker client with a running daemon. Check that `docker version` reports both Client and Server. Install the Docker client if the command is missing. Start Docker if the client cannot reach the server.
+
+The app and database run on your computer with synthetic data. Supabase Docker images and npm dependencies download during setup.
 
 ```sh
+docker version
 npm ci
 npm run demo:setup
-npm run dev -- --hostname 127.0.0.1 --port 4370
+npm run demo:dev
 ```
 
 Open [http://127.0.0.1:4370](http://127.0.0.1:4370). Select **Sign in as demo owner** to enter the workspace. The staff demo is `staff@cedar.example` with password `Cedar-demo-only-2026`. The local Supabase API is on port 54721 and Postgres is on 54722. Keep the app origin the same when opening it and testing forms. Set `SALES_CRM_PORT` before setup and change the dev port together if 4370 is taken.
+
+`npm run demo:dev` and Playwright use the app port saved in `.env.local`. For a manual launch, run `npm run dev -- --hostname 127.0.0.1 --port 4370` with your saved port. If you keep `SALES_CRM_PORT` set, it must match the saved port.
 
 The setup script creates a restricted Postgres login and a local `.env.local`. Running it again applies pending local migrations and preserves existing demo records. `npm run demo:setup -- --reset` explicitly replaces **this CRM’s local demo data**. Use it when you want a fresh fixture. `npx supabase stop` stops this project’s local stack.
 
@@ -28,7 +33,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`.
+Stop the interactive app with Ctrl+C before running the browser suite and leave Supabase running. Playwright starts its own app server on the demo port. If a shell variable conflicts with the generated demo settings, unset the variable named in the startup error. The database and browser suites create synthetic records in this local project. Set `PLAYWRIGHT_CHROME=1` to use installed Google Chrome or set `PLAYWRIGHT_EXECUTABLE_PATH` to a compatible Chromium executable. Browser tests save screenshots in `artifacts/`.
 
 ## Deploy to the cloud
 
@@ -66,6 +71,8 @@ Import a repository owned by your personal account, or deploy a source copy with
 
 ### Set up Supabase and the owner
 
+Use Node 24 and run `npm ci` from your checkout. This installs the pinned Supabase CLI and the runner for `owner:setup`.
+
 1. Create the new Supabase project and wait until it is healthy. Sign in with `npx supabase login`, link it with `npx supabase link --project-ref <project-ref>`, verify the linked project, then run `npx supabase db push`. Use the DB password prompt if required. Keep the GitHub fork private while setting up.
 2. Open Supabase’s SQL editor as the project database administrator. Create a dedicated runtime login using the group installed by the migration.
 
@@ -77,7 +84,7 @@ Import a repository owned by your personal account, or deploy a source copy with
    ```
 
    Set `DATABASE_URL` to the project’s **shared transaction pooler** string from Connect. Use port 6543 and username `sales_crm_runtime.<project-ref>` in place of `postgres.<project-ref>`. URL-encode the password and use `sslmode=require`. For an IPv6-capable direct connection, the username is `sales_crm_runtime` without the project suffix. The app disables prepared statements for transaction pooling. Leave the private `crm` schema out of the Supabase Data API and keep the runtime login separate from the administrator login. [Supabase connection guidance](https://supabase.com/docs/guides/database/connecting-to-postgres)
-3. Set Supabase Authentication’s Site URL to your final app origin and add that origin’s exact `/auth/callback` URL to the redirect allowlist if using Google. Disable public sign-ups in Authentication. Create the owner user in **Authentication → Users**. Set a unique password and confirm the user there as appropriate. Copy the user UUID. From a clean checkout with the **intended** database’s `DATABASE_URL` configured, run:
+3. Set Supabase Authentication’s Site URL to your final app origin and add that origin’s exact `/auth/callback` URL to the redirect allowlist if using Google. Disable public sign-ups in Authentication. Create the owner user in **Authentication → Users**. Set a unique password and confirm the user there as appropriate. Copy the user UUID. Confirm `DATABASE_URL` points to the new project’s runtime login, then run this from the checkout.
 
    ```sh
    npm run owner:setup -- <user-uuid> "Owner name"
@@ -89,7 +96,7 @@ Import a repository owned by your personal account, or deploy a source copy with
 ### Deploy with email disabled
 
 1. Import the repo into the intended Vercel team and use the pinned Node 24 runtime. Set `APP_URL` to the exact HTTPS deployment origin, with no path. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and `DATABASE_URL`. Generate two separate secrets of 32 characters or longer for `APP_LINK_SECRET` and `CRON_SECRET`. You can use `openssl rand -hex 32` in a private terminal. Vercel uses `CRON_SECRET` to authorize `GET /api/cron/email`. [Vercel Cron Jobs](https://vercel.com/docs/cron-jobs/usage-and-pricing)
-2. Leave `EMAIL_MODE=disabled` while verifying sign-in, the public inquiry from an incognito window, member permissions, and the company mailing address and sending window in Settings. Use an isolated Supabase project for any remote preview that needs data. A preview deployment always disables provider email.
+2. Set `EMAIL_MODE=disabled` before verifying sign-in, the public inquiry from an incognito window, member permissions, and the company mailing address and sending window in Settings. Use an isolated Supabase project for any remote preview that needs data. A preview deployment always disables provider email.
 3. Run the migrations before making the deployment the app’s active URL. Project owners can confirm that authorized cron calls report the current email mode and that unauthorized calls return 401. The five-minute schedule may start soon after a production deployment, so keep live secrets scoped to the intended environment.
 
 ### Set up Resend

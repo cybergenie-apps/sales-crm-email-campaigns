@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { loadEnvFile } from "node:process";
 import { Webhook } from "svix";
 import { createClient } from "@supabase/supabase-js";
 import type { Member } from "../lib/auth";
 import { campaignAction } from "../lib/campaigns";
-import { demoMode } from "../lib/config";
 import { makeToken } from "../lib/content";
 import { crmAction } from "../lib/crm";
 import { database, lockWorkspace, transaction } from "../lib/db";
@@ -15,9 +13,9 @@ import { runWorker } from "../lib/journey-worker";
 import { claimMessage, enqueue, finishMessage } from "../lib/outbox";
 import { handleResendEvent, verifiedEvent } from "../lib/resend-events";
 import { calendarDays, localDay } from "../lib/schedule";
+import { demoSettings } from "../scripts/demo-env";
 
-loadEnvFile(".env.local");
-assert.equal(demoMode(), true, "Database tests require an isolated local demo.");
+Object.assign(process.env, demoSettings());
 const sql = database();
 const prefix = randomUUID().slice(0, 7);
 const zone = "America/Los_Angeles";

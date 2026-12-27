@@ -5,6 +5,10 @@ import { resolve } from "node:path";
 import postgres from "postgres";
 
 const envFile = ".env.local";
+const port = process.env.SALES_CRM_PORT || "4370";
+if (!/^\d{4,5}$/.test(port) || Number(port) === 0 || Number(port) > 65535) {
+  throw new Error("Set SALES_CRM_PORT to a valid local port.");
+}
 const cliWorkdir = resolve(process.env.SALES_CRM_SUPABASE_WORKDIR || ".");
 const stackConfig = readFileSync(resolve(cliWorkdir,"supabase","config.toml"),"utf8");
 function localPort(section) {
@@ -27,9 +31,27 @@ delete localEnvironment.SUPABASE_ACCESS_TOKEN;
 delete localEnvironment.SUPABASE_DB_PASSWORD;
 const cliPath = resolve("node_modules", ".bin", process.platform === "win32" ? "supabase.cmd" : "supabase");
 const redact = (value) => value.replace(/eyJ[\w.-]{30,}|sb_(?:secret|publishable)_[\w.-]+|postgres(?:ql)?:\/\/\S+/g, "[redacted]");
+function reportedCliError(output) {
+  const lines = output?.trimEnd().split(/\r?\n/).reverse() ?? [];
+  for (const line of lines) {
+    if (!line.trimStart().startsWith("{")) continue;
+    try {
+      const { _tag, error } = JSON.parse(line);
+      if (_tag === "Error" && typeof error?.message === "string") {
+        return typeof error.code === "string" ? error.code + ": " + error.message : error.message;
+      }
+    } catch {
+      // Progress output may include lines that are not JSON.
+    }
+  }
+  return output?.trim();
+}
 function cli(args, quiet = false) {
   const run = spawnSync(cliPath, args, { cwd:cliWorkdir, env: localEnvironment, encoding: "utf8", maxBuffer: 8_000_000, shell: process.platform === "win32" });
-  if (run.status !== 0 && !quiet) throw new Error(redact((run.stderr || run.stdout || run.error?.message || "Supabase CLI failed.").slice(-3700)));
+  if (run.status !== 0 && !quiet) {
+    const detail = [run.stderr?.trim(), reportedCliError(run.stdout), run.error?.message].filter(Boolean).join("\n");
+    throw new Error(redact(detail).slice(-3700) || "Supabase CLI failed.");
+  }
   return run.status === 0 ? run.stdout : null;
 }
 
@@ -63,8 +85,6 @@ try {
 databaseUrl.username = "sales_crm_local";
 databaseUrl.password = dbPassword;
 const secret = () => randomBytes(32).toString("hex");
-const port = process.env.SALES_CRM_PORT || "4370";
-if (!/^\d{4,5}$/.test(port) || Number(port) > 65535) throw new Error("Set SALES_CRM_PORT to a valid local port.");
 const environment = {
   APP_URL: "http://127.0.0.1:" + port,
   NEXT_PUBLIC_SUPABASE_URL: api,
